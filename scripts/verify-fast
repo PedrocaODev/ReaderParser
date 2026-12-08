@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Tier A fast verification wall: JVM unit tests (including the saved-HTML
+# parser fixture tests) and Detekt, with no emulator.
+#
+# Usage: scripts/verify-fast [--tests <gradle test filter>]...
+#
+# Silent on pass: prints one PASSED line. On failure, prints only the compact
+# evidence: compiler errors, failed test cases with their first message lines,
+# and the Gradle failure summary. The full log is in build/river/verify-fast.log.
+#
+# Set GRADLE_OFFLINE=1 to add --offline (the River sandbox sets it).
+# The full pre-PR gate stays scripts/ci-check (adds lint, device tests, assembly).
+
+# VERIFY_ROOT selects the project to verify (default: this script's repo).
+# The River sandbox mounts this script read-only and sets VERIFY_ROOT, so the
+# agent under test cannot edit its own oracle.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "${VERIFY_ROOT:-$SCRIPT_DIR/..}" && pwd)"
+cd "$REPO_ROOT"
+
+test_args=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --tests) [ $# -ge 2 ] || { echo "--tests needs a filter" >&2; exit 2; }
+                 test_args+=(--tests "$2"); shift 2 ;;
+        *) echo "Usage: $0 [--tests <filter>]..." >&2; exit 2 ;;
+    esac
+done
+
+gradle_args=(--console=plain --quiet)
+if [ "${GRADLE_OFFLINE:-0}" = "1" ]; then
+    gradle_args+=(--offline)
+fi
+
+log_dir="$REPO_ROOT/build/river"
+log="$log_dir/verify-fast.log"
+mkdir -p "$log_dir"
+results="$REPO_ROOT/app/build/test-results/testDebugUnitTest"
+rm -rf "$results"
+
+start=$SECONDS
+if ./gradlew "${gradle_args[@]}" :app:testDebugUnitTest "${test_args[@]}" detekt > "$log" 2>&1; then
+    echo "verify-fast: PASSED ($((SECONDS - start))s)"
+    exit 0
+fi
+
+echo "verify-fast: FAILED ($((SECONDS - start))s) — full log: ${log#"$REPO_ROOT"/}"
+
+compile_errors="$(grep -E '^e: ' "$log" | head -n 20 || true)"
+if [ -n "$compile_errors" ]; then
+    echo ""
+    echo "Compiler errors:"
+    echo "$compile_errors"
+fi
+
+if [ -d "$results" ]; then
+    python3 -I - "$results" <<'PY'
+import glob, sys
+import xml.etree.ElementTree as ET
+failed = []
+for path in sorted(glob.glob(sys.argv[1] + "/*.xml")):
+    for case in ET.parse(path).getroot().iter("testcase"):
+        for kind in ("failure", "error"):
+            node = case.find(kind)
+            if node is not None:
+                msg = (node.get("message") or node.text or "").strip().splitlines()
+                failed.append((case.get("classname", "?"), case.get("name", "?"), msg[:4]))
+if failed:
+    print("")
+    print(f"Failed tests ({len(failed)}):")
+    for cls, name, msg in failed[:15]:
+        print(f"- {cls.rsplit('.', 1)[-1]} > {name}")
+        for line in msg:
+            print(f"    {line[:200]}")
+    if len(failed) > 15:
+        print(f"... and {len(failed) - 15} more")
+PY
+fi
+
+echo ""
+echo "Gradle summary:"
+sed -n '/^\* What went wrong:/,/^\* Try:/p' "$log" | grep -v '^\* Try:' | head -n 25
+exit 1
