@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# River Stage 1: untrusted intake. Deterministic, no LLM, no credentials.
+#
+# Usage: scripts/river/intake <site> <fixture-name> <https-url> [-H 'Name: value']...
+#
+# 1. Fetch the URL with curl in a bwrap sandbox: network on, empty env,
+#    no host $HOME (no cookies, tokens, ~/.ssh, ~/.aws), private /tmp.
+# 2. Sanitize the HTML in a second bwrap sandbox: no network, no $HOME.
+# 3. Write app/src/test/resources/fixtures/<site>/<fixture-name>.html and a
+#    <fixture-name>.intake.json provenance record next to it.
+#
+# The fixture text is still untrusted data. Only an offline, credential-free
+# Stage 2 sandbox (scripts/river/sandbox) may give it to a coding agent.
+
+# shellcheck source=scripts/river/lib.sh
+source "$(dirname "$0")/lib.sh"
+
+[ $# -ge 3 ] || die "usage: intake <site> <fixture-name> <https-url> [-H 'Name: value']..."
+site="$1" name="$2" url="$3"
+shift 3
+
+[[ "$site" =~ ^[a-z0-9]+$ ]] || die "site must match [a-z0-9]+: $site"
+[[ "$name" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "fixture name must match [a-z0-9][a-z0-9._-]*: $name"
+[[ "$url" =~ ^https://[^[:space:]]+$ ]] || die "url must be https: $url"
+
+headers=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -H) [ $# -ge 2 ] || die "-H needs a value"; headers+=(-H "$2"); shift 2 ;;
+        *) die "unknown argument: $1" ;;
+    esac
+done
+
+command -v bwrap >/dev/null || die "bwrap is required"
+
+out_dir="$REPO_ROOT/app/src/test/resources/fixtures/$site"
+mkdir -p "$out_dir"
+work="$(mktemp -d "${TMPDIR:-/tmp}/river-intake.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+
+base=()
+river_bwrap_base base
+
+fetch=("${base[@]}")
+river_bwrap_dns fetch
+
+bwrap "${fetch[@]}" --share-net --bind "$work" /work -- \
+    curl --silent --show-error --fail --location \
+        --proto '=https' --proto-redir '=https' --max-redirs 5 \
+        --max-time 30 --max-filesize 5242880 \
+        -A "$user_agent" \
+        -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' \
+        -H 'Accept-Language: en-US,en;q=0.9' \
+        "${headers[@]}" \
+        --write-out '%{http_code}\t%{url_effective}\t%{content_type}\n' \
+        --output /work/raw.html \
+        "$url" > "$work/meta.txt"
+
+IFS=$'\t' read -r http_code effective_url content_type < "$work/meta.txt"
+
+bwrap "${base[@]}" \
+    --ro-bind "$RIVER_DIR/sanitize-html.py" /tool/sanitize-html.py \
+    --ro-bind "$work/raw.html" /work/raw.html \
+    --bind "$work" /out -- \
+    python3 -I /tool/sanitize-html.py /work/raw.html /out/clean.html > "$work/report.json"
+
+raw_sha="$(sha256sum "$work/raw.html" | cut -d' ' -f1)"
+cp "$work/clean.html" "$out_dir/$name.html"
+
+python3 -I - "$work/report.json" "$out_dir/$name.intake.json" \
+    "$url" "$effective_url" "$http_code" "$content_type" "$raw_sha" <<'PY'
+import datetime, json, sys
+report_path, out_path, url, effective, code, ctype, sha = sys.argv[1:]
+with open(report_path) as fh:
+    report = json.load(fh)
+record = {
+    "url": url,
+    "effective_url": effective,
+    "http_status": int(code),
+    "content_type": ctype,
+    "fetched_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    "raw_sha256": sha,
+    "sanitizer": report,
+}
+with open(out_path, "w") as fh:
+    json.dump(record, fh, indent=2, sort_keys=True)
+    fh.write("\n")
+PY
+
+rel="${out_dir#"$REPO_ROOT"/}"
+echo "fixture: $rel/$name.html"
+echo "provenance: $rel/$name.intake.json"
+python3 -I -c '
+import json, sys
+r = json.load(open(sys.argv[1]))
+print("removed:", r["removed"], "| hidden chars:", r["hidden_chars_removed"])
+if r["unclosed_dropped_elements"]:
+    print("WARNING: unclosed dropped elements truncated the output:", r["unclosed_dropped_elements"])
+if r["injection_markers"]:
+    print("WARNING: possible prompt-injection markers (Owner review required):", r["injection_markers"])
+' "$work/report.json"

@@ -75,12 +75,15 @@ The original script map records these prerequisites. Current availability and ea
 | `emulator` | `android` CLI and `python3` for JSON configuration |
 | `run-journeys` | `android` CLI, `adb`, `python3`, and `./gradlew` for APK build with `--setup` |
 | `setup-wsl.sh` | `curl`, `sudo apt-get`, and `python3`, on Linux/WSL only |
+| `verify-fast` | `./gradlew`; Tier A JVM tests and Detekt, silent on pass |
+| `river/*` | `bwrap`, `socat`, `python3`, `mise`, `aws`, `claude`; see [River loop](river-loop.md) |
 
 scripts/ci-check runs lint, JVM tests, device tests when attached, assembly, and optional journey provisioning.
 Missing device/AVD/CLI can skip optional instrumentation/journey work. Report skips instead of equating them to passed behavior.
 scripts/pre-push requires ANDROID_HOME, runs JVM tests, optionally device tests, and aborts pushes on failures.
 It can be installed as a Git pre-push hook. Integration owns git writes.
-scripts/emulator uses avd-config.json and create/start/stop/list/delete operations.
+scripts/emulator uses avd-config.json and create/start/headless/stop/list/delete operations.
+`headless` boots without a window, uses a software GPU, and waits for `sys.boot_completed`. `AVD_NAME` overrides the name.
 Its documented defaults are readerparser-api36 and system-images;android-36;google_apis;x86_64.
 Create is idempotent. Delete stops and removes an AVD. Inspect authorization before destructive operations.
 scripts/run-journeys lists XML names, prints one journey's description/ordered actions, or provisions an emulator and installs the APK with --setup.

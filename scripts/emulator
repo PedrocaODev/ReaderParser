@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # AVD lifecycle management via android CLI.
-# Usage: scripts/emulator {create|start|stop|list|delete}
+# Usage: scripts/emulator {create|start|headless|stop|list|delete}
 # Config: reads avd-config.json in repo root (falls back to defaults).
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -10,7 +10,9 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG="$REPO_ROOT/avd-config.json"
 
 get_name() {
-    if [ -f "$CONFIG" ]; then
+    if [ -n "${AVD_NAME:-}" ]; then
+        echo "$AVD_NAME"
+    elif [ -f "$CONFIG" ]; then
         python3 -c "import json,sys; print(json.load(open('$CONFIG')).get('name','readerparser-api36'))" 2>/dev/null \
             || echo "readerparser-api36"
     else
@@ -53,6 +55,47 @@ cmd_start() {
     echo "AVD '$name' ready."
 }
 
+# Deterministic headless boot for Tier B (River) and CI-like runs:
+# no window/audio/boot animation/snapshot/camera, software GPU, and a
+# sys.boot_completed readiness loop. BOOT_TIMEOUT (seconds) defaults to 300.
+# AVD_NAME overrides the avd-config.json name for any subcommand.
+# EMULATOR_PORT sets the console port (default 5580, serial emulator-5580).
+cmd_headless() {
+    local name emulator_bin log deadline pid
+    name="$(get_name)"
+    emulator_bin="${ANDROID_HOME:?ANDROID_HOME is not set}/emulator/emulator"
+    [ -x "$emulator_bin" ] || { echo "Emulator binary not found: $emulator_bin" >&2; exit 1; }
+    log="$REPO_ROOT/build/river/emulator-$name.log"
+    mkdir -p "$(dirname "$log")"
+
+    # A fixed console port gives a known serial, so readiness checks do not
+    # read another attached device.
+    local port="${EMULATOR_PORT:-5580}" serial
+    serial="emulator-$port"
+
+    echo "Starting AVD '$name' headless as $serial (log: $log)..."
+    nohup "$emulator_bin" -avd "$name" -port "$port" \
+        -no-window -no-audio -no-boot-anim -no-snapshot \
+        -gpu swiftshader_indirect -camera-back none \
+        > "$log" 2>&1 &
+    pid=$!
+
+    deadline=$((SECONDS + ${BOOT_TIMEOUT:-300}))
+    until [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "Emulator exited before boot completed:" >&2
+            tail -n 5 "$log" >&2
+            exit 1
+        fi
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "AVD '$name' did not finish booting in ${BOOT_TIMEOUT:-300}s. See $log" >&2
+            exit 1
+        fi
+        sleep 2
+    done
+    echo "AVD '$name' booted ($serial). Use: adb -s $serial ... or ANDROID_SERIAL=$serial"
+}
+
 cmd_stop() {
     local name
     name="$(get_name)"
@@ -75,11 +118,12 @@ cmd_delete() {
 case "${1:-}" in
     create) cmd_create ;;
     start)  cmd_start ;;
+    headless) cmd_headless ;;
     stop)   cmd_stop ;;
     list)   cmd_list ;;
     delete) cmd_delete ;;
     *)
-        echo "Usage: $0 {create|start|stop|list|delete}" >&2
+        echo "Usage: $0 {create|start|headless|stop|list|delete}" >&2
         echo "Config: $CONFIG" >&2
         exit 1
         ;;
