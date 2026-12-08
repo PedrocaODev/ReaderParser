@@ -24,6 +24,8 @@ relations:
   - type: relates_to
     target: ./runbooks/development.md
   - type: relates_to
+    target: ./runbooks/river-loop.md
+  - type: relates_to
     target: ./concepts/repository-workflow.md
 ---
 
@@ -46,6 +48,7 @@ Akashic status alone does not select current guidance in installed 0.2.0. Use th
 | Source contract/base/parsing/site plugins | [Sources](concepts/source-plugins.md) |
 | App/DI/utility algorithms/workers | [Runtime wiring](concepts/runtime-wiring.md) |
 | Setup, tests, scripts, git conventions, vault queries | [Development](runbooks/development.md) |
+| Autonomous bugfix loop (intake, sandbox, verification tiers) | [River loop](runbooks/river-loop.md) |
 | Approved skills and retired governance context | [Repository workflow](concepts/repository-workflow.md) |
 | Historical map/tooling conflicts | [Navigation history](evidence/navigation-and-tooling-history.md) |
 | Reusable tooling lessons | [Maintenance lessons](evidence/agent-maintenance-lessons.md) |
