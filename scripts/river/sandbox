@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# River Stage 2 sandbox: run a command in an offline, credential-free bwrap jail.
+#
+# Usage: scripts/river/sandbox --worktree DIR [--egress-socket SOCK --env-file FILE] -- CMD [ARG]...
+#
+# Visible inside the jail:
+#   - DIR (read-write, same absolute path) and its git common dir (read-only)
+#   - /usr and /etc (read-only), a private /tmp, HOME=/tmp/home (empty)
+#   - JDK 17 at /opt/jdk, Android SDK at /opt/android-sdk (read-only)
+#   - the trusted verify-fast from this checkout at /opt/river/bin (read-only,
+#     on PATH, VERIFY_ROOT=DIR): the agent cannot edit its own oracle
+#   - ~/.gradle as a throwaway overlay at /opt/gradle-home (writes are discarded,
+#     so the jail cannot poison the host Gradle cache); GRADLE_OFFLINE=1
+# Not visible: the rest of $HOME (~/.ssh, ~/.aws, ~/.config/gh, other repos),
+# the host environment, and the network.
+#
+# With --egress-socket, the jail also gets the claude binary at /opt/claude/claude
+# and an HTTP proxy at 127.0.0.1:3128. The proxy only forwards to the
+# allow-listed hosts of the scripts/river/egress-proxy.py instance listening on
+# SOCK. --env-file is a 0600 KEY=value file that is sourced inside the jail
+# (model credentials); it is required with --egress-socket.
+
+# shellcheck source=scripts/river/lib.sh
+source "$(dirname "$0")/lib.sh"
+
+worktree="" egress_socket="" env_file=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --worktree) worktree="$(cd "$2" && pwd)"; shift 2 ;;
+        --egress-socket) egress_socket="$2"; shift 2 ;;
+        --env-file) env_file="$2"; shift 2 ;;
+        --) shift; break ;;
+        *) die "unknown argument: $1" ;;
+    esac
+done
+[ -n "$worktree" ] || die "--worktree is required"
+[ $# -gt 0 ] || die "no command given"
+if [ -n "$egress_socket" ]; then
+    [ -S "$egress_socket" ] || die "egress socket not found: $egress_socket"
+    [ -f "$env_file" ] || die "--env-file is required with --egress-socket"
+fi
+
+java_home="$(cd "$REPO_ROOT" && mise where java 2>/dev/null)" || die "JDK not found: run 'mise install' in $REPO_ROOT"
+sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"
+[ -d "$sdk" ] || die "Android SDK not found at $sdk"
+gradle_home="$HOME/.gradle"
+[ -d "$gradle_home" ] || die "no Gradle cache at $gradle_home: run scripts/verify-fast once on the host to warm it"
+git_common="$(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir)"
+
+args=()
+river_bwrap_base args
+args+=(
+    --bind "$worktree" "$worktree"
+    --chdir "$worktree"
+    --ro-bind "$java_home" /opt/jdk
+    --ro-bind "$sdk" /opt/android-sdk
+    --overlay-src "$gradle_home" --tmp-overlay /opt/gradle-home
+    --setenv JAVA_HOME /opt/jdk
+    --setenv ANDROID_HOME /opt/android-sdk
+    --setenv ANDROID_SDK_ROOT /opt/android-sdk
+    --setenv GRADLE_USER_HOME /opt/gradle-home
+    --setenv GRADLE_OFFLINE 1
+    --ro-bind "$REPO_ROOT/scripts/verify-fast" /opt/river/bin/verify-fast
+    --setenv VERIFY_ROOT "$worktree"
+    --setenv PATH /opt/river/bin:/opt/jdk/bin:/opt/claude:/usr/local/bin:/usr/bin:/bin
+    --setenv RIVER_SANDBOX 1
+)
+# Mount the git common dir read-only (also when it is inside the worktree):
+# the agent can run git diff/log but cannot add hooks or rewrite refs.
+args+=(--ro-bind "$git_common" "$git_common")
+# In a linked worktree, .git is a file that points at the git dir. Pin it
+# read-only so the agent cannot point host-side git at a config it controls.
+if [ -f "$worktree/.git" ]; then
+    args+=(--ro-bind "$worktree/.git" "$worktree/.git")
+fi
+# Never show Gradle user properties (signing or publishing secrets) to the jail.
+if [ -f "$gradle_home/gradle.properties" ]; then
+    args+=(--ro-bind /dev/null /opt/gradle-home/gradle.properties)
+fi
+
+if [ -z "$egress_socket" ]; then
+    exec bwrap "${args[@]}" -- "$@"
+fi
+
+# RIVER_CLAUDE_BIN replaces the agent binary (for testing the loop guards
+# with a scripted adversarial agent).
+claude_bin="${RIVER_CLAUDE_BIN:-$(mise which claude 2>/dev/null || command -v claude)}" || die "claude not found"
+claude_bin="$(readlink -f "$claude_bin")"
+args+=(
+    --ro-bind "$claude_bin" /opt/claude/claude
+    --ro-bind "$egress_socket" /run/river/egress.sock
+    --ro-bind "$env_file" /run/river/agent.env
+    --setenv HTTPS_PROXY http://127.0.0.1:3128
+    --setenv HTTP_PROXY http://127.0.0.1:3128
+    --setenv NO_PROXY localhost,127.0.0.1
+    --setenv CLAUDE_CONFIG_DIR /tmp/home/.claude
+    --setenv DISABLE_AUTOUPDATER 1
+    --setenv CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC 1
+)
+# Inside: bridge 127.0.0.1:3128 to the host proxy socket, load the model
+# credentials, then run the command.
+exec bwrap "${args[@]}" -- /bin/bash -c '
+    set -euo pipefail
+    socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/river/egress.sock &
+    for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null && break; sleep 0.1; done
+    set -a; . /run/river/agent.env; set +a
+    exec "$@"
+' river-sandbox "$@"
