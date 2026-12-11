@@ -29,3 +29,6 @@ session-ses_*.md
 .slim/worktrees/
 .slim/worktrees.json
 # END oh-my-opencode-slim worktrees
+
+# Akashic vault index (rebuilt locally; code_graph.db stays tracked)
+.akashic/vault_index.db
