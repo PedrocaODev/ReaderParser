@@ -26,7 +26,7 @@ Start with the referenced file/test and nearest local AGENTS before broader retr
 Use `akashic query docs --seed architecture-readerparser --mode current` for architecture context.
 Use canonical seeds from docs/index.md. Installed 0.2.0 does not filter current guidance by status alone.
 
-Use grill-with-docs → to-spec → to-tickets → implement as material work requires.
+Use grill-with-docs → to-spec → to-tickets → herdr-orchestration → implement → code-review as material work requires.
 Project glossary/specs/durable knowledge belong in docs. Tickets belong in GitHub, overriding skill storage defaults.
 Trivial and read-only work proceeds directly. Keep unrelated code untouched.
 
@@ -40,6 +40,16 @@ or replacing Hilt or Ktor's engine.
 Keep domain platform-free, ViewModels source-free, one Reader/two ChapterContent variants, stable `(sourceId,url)` identity,
 private downloads, and no production runBlocking. Full contracts are in [docs/architecture.md](docs/architecture.md).
 Scope excludes cloud/accounts, multi-user behavior, browser shells, and non-Android platforms unless requested.
+
+## Pedroca Skills & Akashic spine
+
+- Config: [config/akashic.toml](config/akashic.toml). The vault is `docs/`. Tracker and review adapters are `github`.
+- Scaffold ADRs and specs with `python3 ~/.agents/skills/setup-pedroca-skills/scripts/okf_bootstrap.py {adr,spec}`.
+  Then align `id`, `type`, and `scope.system: readerparser` with neighbouring files in `docs/adr/` or `docs/specs/`.
+- Integrity gate for docs changes: `akashic lint --strict -c config/akashic.toml`.
+- Query `akashic graph` (`.akashic/code_graph.db`) before wide code reads.
+- Keep context lean. Return only exit status and failing diagnostics. Verify doc claims against live source.
+- The authoring context never approves its own change. A human signs off on the diff before merge.
 
 ## Direct push protection
 
