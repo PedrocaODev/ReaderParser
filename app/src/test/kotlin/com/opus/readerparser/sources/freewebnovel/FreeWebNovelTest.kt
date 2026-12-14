@@ -8,7 +8,6 @@ import com.opus.readerparser.domain.model.FilterList
 import com.opus.readerparser.domain.model.Series
 import com.opus.readerparser.domain.model.SeriesStatus
 import com.opus.readerparser.testutil.mockHttpClient
-import com.opus.readerparser.testutil.readFixture
 import com.opus.readerparser.testutil.respondHtml
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.CancellationException
@@ -30,20 +29,71 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Parser tests for [FreeWebNovel] using [mockHttpClient] + HTML fixtures.
- *
- * Fixtures live under `src/test/resources/fixtures/freewebnovel/`:
- * - `popular.html` — most-popular listing page (`/sort/most-popular`)
- * - `latest.html`  — latest-release page (`/sort/latest-release`)
- * - `search.html`  — search results page (`/search?keyword=...`)
- * - `series.html`  — series detail page (`/novel/advent-of-the-three-calamities`)
- * - `chapter.html` — chapter reader page (`/novel/.../chapter-876`)
- *
- * Each fixture is a **live-backed capture** derived from the site on 2026-05-27.
- * If the site changes its markup, these fixtures must be updated from live page source.
- * The `search.html` fixture shares the same card markup as `popular.html`.
+ * Parser tests for [FreeWebNovel] using [mockHttpClient] + inline HTML snippets.
  */
 class FreeWebNovelTest {
+
+    private fun buildListingCard(
+        slug: String,
+        title: String,
+        coverPath: String = "https://freewebnovel.com/files/article/image/1/100/100s.jpg",
+        isFull: Boolean = false,
+    ): String = """
+        <div class="li-row"><div class="li"><div class="con">
+          <div class="pic"><a href="/novel/$slug"><img src="$coverPath" alt="$title"/></a></div>
+          <div class="txt">
+            <h3 class="tit"><a href="/novel/$slug">$title</a></h3>
+            ${if (isFull) """<span class="s2">Full</span>""" else ""}
+          </div>
+        </div></div></div>
+    """.trimIndent()
+
+    private val popularHtml: String by lazy {
+        val cards = buildString {
+            append(buildListingCard("invincible-novel", "Invincible", isFull = true))
+            for (i in 2..50) {
+                append(buildListingCard("novel-$i", "Novel $i", isFull = false))
+            }
+        }
+        """<html><body><div class="ul-list1 ul-list1-2 ss-custom">$cards</div></body></html>"""
+    }
+
+    private val seriesHtml: String by lazy {
+        val chapterRows = (1..876).joinToString("\n") { num ->
+            val title = when (num) {
+                1 -> "Chapter 1: Prologue [1]"
+                876 -> "Chapter 876: Restless [3]"
+                else -> "Chapter $num: Episode $num"
+            }
+            """<li><span class="glyphicon glyphicon-book right-5"></span><a href="/novel/advent-of-the-three-calamities/chapter-$num" title="$title" class="con">$title</a></li>"""
+        }
+        """
+            <html><body>
+              <div class="m-book1">
+                <div class="pic"><img src="https://freewebnovel.com/files/article/image/9/900/900s.jpg" alt="Advent of the Three Calamities"/></div>
+                <div class="txt">
+                  <h1 class="tit">Advent of the Three Calamities</h1>
+                  <div class="item"><a href="/author/Entrail_JI">Entrail_JI</a></div>
+                  <div class="item">
+                    <a href="/genre/Fantasy">Fantasy</a>
+                    <a href="/genre/Romance">Romance</a>
+                    <a href="/genre/Action">Action</a>
+                    <a href="/genre/Comedy">Comedy</a>
+                    <a href="/genre/Slice+of+Life">Slice of Life</a>
+                  </div>
+                  <div class="item"><span class="glyphicon-time"></span><div class="right"><span class="s1 s2"><a href="/status/ongoing">Ongoing</a></span></div></div>
+                </div>
+              </div>
+              <div class="m-desc">
+                <div class="txt"><div class="inner">
+                  <p>Emotions are like a drug.</p>
+                  <p>Second paragraph of the synopsis.</p>
+                </div></div>
+              </div>
+              <ul id="idData">$chapterRows</ul>
+            </body></html>
+        """.trimIndent()
+    }
 
     // =========================================================================
     // Identity
@@ -89,8 +139,7 @@ class FreeWebNovelTest {
 
     @Test
     fun `getPopular parses series cards from popular page`() = runTest {
-        val html = readFixture("fixtures/freewebnovel/popular.html")
-        val source = freeWebNovel(html)
+        val source = freeWebNovel(popularHtml)
 
         val result = source.getPopular(1)
 
@@ -110,8 +159,7 @@ class FreeWebNovelTest {
 
     @Test
     fun `getPopular hasNextPage false when no pagination`() = runTest {
-        val html = readFixture("fixtures/freewebnovel/popular.html")
-        val source = freeWebNovel(html)
+        val source = freeWebNovel(popularHtml)
 
         val result = source.getPopular(1)
 
@@ -124,7 +172,13 @@ class FreeWebNovelTest {
 
     @Test
     fun `getLatest page 1 parses series and hasNextPage true`() = runTest {
-        val html = readFixture("fixtures/freewebnovel/latest.html")
+        val cards = (1..20).joinToString("") { i -> buildListingCard("latest-novel-$i", "Latest Novel $i") }
+        val html = """
+            <html><body>
+              <div class="ul-list1 ul-list1-2 ss-custom">$cards</div>
+              <div class="pages"><a href="/sort/latest-release/2">&gt;&gt;</a></div>
+            </body></html>
+        """.trimIndent()
         val source = freeWebNovel(html)
 
         val result = source.getLatest(1)
@@ -198,7 +252,12 @@ class FreeWebNovelTest {
 
     @Test
     fun `getLatest last page returns hasNextPage false`() = runTest {
-        val html = readFixture("fixtures/freewebnovel/latest_last.html")
+        val html = """
+            <html><body>
+              <div class="ul-list1 ul-list1-2 ss-custom">${buildListingCard("last-novel", "Last Novel")}</div>
+              <div class="pages"><a href="javascript:void(0);">&gt;&gt;</a></div>
+            </body></html>
+        """.trimIndent()
         val source = freeWebNovel(html)
 
         val result = source.getLatest(693)
@@ -213,7 +272,14 @@ class FreeWebNovelTest {
 
     @Test
     fun `search remains single-page across page 1 and page 2`() = runTest {
-        val html = readFixture("fixtures/freewebnovel/search.html")
+        val html = """
+            <html><body>
+              <div class="ul-list1 ul-list1-2 ss-custom">
+                ${buildListingCard("shadow-slave", "Shadow Slave")}
+                ${buildListingCard("shadow-hack", "Shadow Hack")}
+              </div>
+            </body></html>
+        """.trimIndent()
         val requestedUrls = mutableListOf<String>()
         val source = FreeWebNovel(
             mockHttpClient { request ->
@@ -240,7 +306,7 @@ class FreeWebNovelTest {
 
     @Test
     fun `search with direct novel url fetches series details directly`() = runTest {
-        val html = readFixture("fixtures/freewebnovel/series.html")
+        val html = seriesHtml
         val requestedUrls = mutableListOf<String>()
         val source = FreeWebNovel(
             mockHttpClient { request ->
@@ -269,8 +335,7 @@ class FreeWebNovelTest {
 
     @Test
     fun `getSeriesDetails enriches with author description genres status cover`() = runTest {
-        val html = readFixture("fixtures/freewebnovel/series.html")
-        val source = freeWebNovel(html)
+        val source = freeWebNovel(seriesHtml)
 
         val input = Series(
             sourceId = source.id,
@@ -334,7 +399,7 @@ class FreeWebNovelTest {
 
     @Test
     fun `getSeriesDetails prefers extracted detail title`() = runTest {
-        val source = freeWebNovel(readFixture("fixtures/freewebnovel/series.html"))
+        val source = freeWebNovel(seriesHtml)
 
         val result = source.getSeriesDetails(
             Series(source.id, "https://freewebnovel.com/novel/advent-of-the-three-calamities", "Listing title", type = ContentType.NOVEL),
@@ -367,7 +432,18 @@ class FreeWebNovelTest {
 
     @Test
     fun `getSeriesDetails returns COMPLETED status from completed series page`() = runTest {
-        val html = readFixture("fixtures/freewebnovel/series_completed.html")
+        val html = """
+            <html><body>
+              <div class="m-book1">
+                <div class="txt">
+                  <h1 class="tit">Invincible</h1>
+                  <div class="item"><a href="/author/Author">Author</a></div>
+                  <div class="item"><span class="glyphicon-time"></span><div class="right"><span class="s1 s3"><a href="/status/completed">Completed</a></span></div></div>
+                </div>
+              </div>
+              <div class="m-desc"><div class="txt"><div class="inner"><p>Completed series synopsis.</p></div></div></div>
+            </body></html>
+        """.trimIndent()
         val source = freeWebNovel(html)
 
         val input = Series(
@@ -391,8 +467,7 @@ class FreeWebNovelTest {
 
     @Test
     fun `getChapterList parses 876 chapter rows from series detail`() = runTest {
-        val html = readFixture("fixtures/freewebnovel/series.html")
-        val source = freeWebNovel(html)
+        val source = freeWebNovel(seriesHtml)
 
         val series = Series(
             sourceId = source.id,
@@ -1116,7 +1191,18 @@ class FreeWebNovelTest {
 
     @Test
     fun `getChapterContent returns Text with cleaned chapter HTML`() = runTest {
-        val html = readFixture("fixtures/freewebnovel/chapter.html")
+        val html = """
+            <html><body>
+              <div id="article">
+                <h4>Chapter 876: Restless [3]</h4>
+                <div id="pf-123">Ad block</div>
+                <p>Had I been careless, the elixir would not have worked.</p>
+                <div id="bg-ssp-456">Ad block 2</div>
+                <script>console.log("ad");</script>
+                <subtxt>Watermark</subtxt>
+              </div>
+            </body></html>
+        """.trimIndent()
         val source = freeWebNovel(html)
 
         val chapter = com.opus.readerparser.domain.model.Chapter(

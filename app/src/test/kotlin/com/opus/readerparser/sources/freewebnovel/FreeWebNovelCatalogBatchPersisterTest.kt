@@ -7,7 +7,6 @@ import com.opus.readerparser.domain.model.ContentType
 import com.opus.readerparser.domain.model.Series
 import com.opus.readerparser.domain.model.SeriesStatus
 import com.opus.readerparser.testutil.mockHttpClient
-import com.opus.readerparser.testutil.readFixture
 import com.opus.readerparser.testutil.respondHtml
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -221,9 +220,43 @@ class FreeWebNovelCatalogBatchPersisterTest {
 
     @Test
     fun `FreeWebNovel constructor accepts optional SeriesDao and persists stubs during harvestCatalog when SeriesDao is supplied`() = runTest {
-        val page1Html = readFixture("fixtures/freewebnovel/latest-novel-page1.html")
-        val page2Html = readFixture("fixtures/freewebnovel/latest-novel-page2.html")
-        val terminalHtml = readFixture("fixtures/freewebnovel/latest-novel-terminal.html")
+        val page1Html = """
+            <html><body><div class="col-content">
+                <div class="ul-list1 ul-list1-2 ss-custom">
+                    <div class="li-row"><div class="li"><div class="con">
+                        <div class="pic"><a href="/novel/invincible"><img src="https://freewebnovel.com/files/article/image/1/123/123s.jpg"></a></div>
+                        <div class="txt"><h3 class="tit"><a href="/novel/invincible">Invincible</a></h3><span class="s2">Full</span></div>
+                    </div></div></div>
+                    <div class="li-row"><div class="li"><div class="con">
+                        <div class="pic"><a href="/novel/renegade-immortal"><img src="https://freewebnovel.com/files/article/image/1/456/456s.jpg"></a></div>
+                        <div class="txt"><h3 class="tit"><a href="/novel/renegade-immortal">Renegade Immortal</a></h3></div>
+                    </div></div></div>
+                </div>
+                <div class="pages"><ul><li><a href="/sort/latest-novel/2">&gt;&gt;</a></li></ul></div>
+            </div></body></html>
+        """.trimIndent()
+        val page2Html = """
+            <html><body><div class="col-content">
+                <div class="ul-list1 ul-list1-2 ss-custom">
+                    <div class="li-row"><div class="li"><div class="con">
+                        <div class="pic"><a href="/novel/a-regressors-tale-of-cultivation"><img src="https://freewebnovel.com/files/article/image/2/789/789s.jpg"></a></div>
+                        <div class="txt"><h3 class="tit"><a href="/novel/a-regressors-tale-of-cultivation">A Regressor's Tale of Cultivation</a></h3></div>
+                    </div></div></div>
+                </div>
+                <div class="pages"><ul><li><a href="/sort/latest-novel/3">&gt;&gt;</a></li></ul></div>
+            </div></body></html>
+        """.trimIndent()
+        val terminalHtml = """
+            <html><body><div class="col-content">
+                <div class="ul-list1 ul-list1-2 ss-custom">
+                    <div class="li-row"><div class="li"><div class="con">
+                        <div class="pic"><a href="/novel/lord-of-the-mysteries"><img src="https://freewebnovel.com/files/article/image/3/999/999s.jpg"></a></div>
+                        <div class="txt"><h3 class="tit"><a href="/novel/lord-of-the-mysteries">Lord of the Mysteries</a></h3><span class="s2">Full</span></div>
+                    </div></div></div>
+                </div>
+                <div class="pages"><ul><li><a href="javascript:void(0);">&gt;&gt;</a></li></ul></div>
+            </div></body></html>
+        """.trimIndent()
 
         val client = mockHttpClient { request ->
             val url = request.url.toString()

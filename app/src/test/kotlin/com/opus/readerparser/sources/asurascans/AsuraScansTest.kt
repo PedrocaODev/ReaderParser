@@ -8,7 +8,6 @@ import com.opus.readerparser.domain.model.FilterList
 import com.opus.readerparser.domain.model.Series
 import com.opus.readerparser.domain.model.SeriesStatus
 import com.opus.readerparser.testutil.mockHttpClient
-import com.opus.readerparser.testutil.readFixture
 import com.opus.readerparser.testutil.respondHtml
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
@@ -23,19 +22,44 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Parser tests for [AsuraScans] using [mockHttpClient] + HTML fixtures.
- *
- * Fixtures live under `src/test/resources/fixtures/asurascans/`:
- * - `popular.html`  — browse listing page (`/browse?page=1`)
- * - `search.html`   — search results page (`/browse?search=...`)
- * - `series_detail.html` — series detail page
- * - `chapter.html`  — chapter reader page
- *
- * Each fixture is a **placeholder** — they contain representative HTML
- * snippets derived from the live site on 2026-05-05. If the site changes
- * its markup, these fixtures must be updated from live page source.
+ * Parser tests for [AsuraScans] using [mockHttpClient] + inline HTML snippets.
  */
 class AsuraScansTest {
+
+    private val seriesDetailHtml = """
+        <html lang="en">
+        <head>
+          <meta name="description" content="You're a genius. Those words he heard as a child were poison. Encrid dreamed of becoming a knight..." />
+        </head>
+        <body>
+          <article>
+            <div id="desktop-cover-container">
+              <img src="https://cdn.asurascans.com/asura-images/covers/eternally-regressing-knight.b0c5e0-400.webp" alt="Eternally Regressing Knight" />
+            </div>
+            <h1>Eternally Regressing Knight</h1>
+            <a href="/browse?author=Kanara">Kanara</a>
+            <a href="/browse?artist=JQ%20Comics">JQ Comics</a>
+            <span class="capitalize"> ongoing </span>
+            <a href="/browse?genres=action"> Action </a>
+            <a href="/browse?genres=adventure"> Adventure </a>
+            <a href="/browse?genres=fantasy"> Fantasy </a>
+            <a href="/browse?genres=regression"> Regression </a>
+            <a href="/comics/eternally-regressing-knight-b6e039fe/chapter/108" data-astro-prefetch="hover">
+              <span class="font-medium">Chapter 108</span><span class="text-sm text-white/40">22 hours ago</span>
+            </a>
+            <a href="/comics/eternally-regressing-knight-b6e039fe/chapter/107" data-astro-prefetch="hover">
+              <span class="font-medium">Chapter 107</span><span class="text-sm text-white/40">last week</span>
+            </a>
+            <a href="/comics/eternally-regressing-knight-b6e039fe/chapter/106" data-astro-prefetch="hover">
+              <span class="font-medium">Chapter 106</span><span class="text-sm text-white/40">Apr 4, 2026</span>
+            </a>
+            <a href="/comics/eternally-regressing-knight-b6e039fe/chapter/105" data-astro-prefetch="hover">
+              <span class="font-medium">Chapter 105</span><span class="text-sm text-white/40">3 weeks ago</span>
+            </a>
+          </article>
+        </body>
+        </html>
+    """.trimIndent()
 
     // =========================================================================
     // Identity
@@ -140,7 +164,40 @@ class AsuraScansTest {
 
     @Test
     fun `getPopular hasNextPage true when Next page link exists`() = runTest {
-        val html = readFixture("fixtures/asurascans/popular.html")
+        val html = """
+            <html><body>
+              <div id="series-grid">
+                <div class="series-card">
+                  <a href="/comics/eternally-regressing-knight-b6e039fe">
+                    <img src="https://cdn.asurascans.com/asura-images/covers/eternally-regressing-knight.b0c5e0-400.webp" alt="Eternally Regressing Knight" />
+                  </a>
+                  <div class="p-3">
+                    <a href="/comics/eternally-regressing-knight-b6e039fe"><h3>Eternally Regressing Knight</h3></a>
+                    <div><span>109 Chapters</span><span class="capitalize">ongoing</span></div>
+                  </div>
+                </div>
+                <div class="series-card">
+                  <a href="/comics/sword-devouring-swordmaster-b6e039fe">
+                    <img src="https://cdn.asurascans.com/asura-images/covers/sword-devouring-swordmaster.1b5fe5-400.webp" alt="Sword-Devouring Swordmaster" />
+                  </a>
+                  <div class="p-3">
+                    <a href="/comics/sword-devouring-swordmaster-b6e039fe"><h3>Sword-Devouring Swordmaster</h3></a>
+                    <div><span>27 Chapters</span><span class="capitalize">ongoing</span></div>
+                  </div>
+                </div>
+                <div class="series-card">
+                  <a href="/comics/the-great-mage-returns-after-4000-years-b6e039fe">
+                    <img src="https://cdn.asurascans.com/asura-images/covers/the-great-mage-returns-after-4000-years.c5b622-400.webp" alt="The Great Mage Returns After 4000 Years" />
+                  </a>
+                  <div class="p-3">
+                    <a href="/comics/the-great-mage-returns-after-4000-years-b6e039fe"><h3>The Great Mage Returns After 4000 Years</h3></a>
+                    <div><span>255 Chapters</span><span class="capitalize">ongoing</span></div>
+                  </div>
+                </div>
+              </div>
+              <a href="/browse?page=2" aria-label="Next page">Next</a>
+            </body></html>
+        """.trimIndent()
         val source = asuraScans(html)
 
         val result = source.getPopular(1)
@@ -157,7 +214,20 @@ class AsuraScansTest {
 
     @Test
     fun `getLatest page 1 parses series from latest updates grid`() = runTest {
-        val html = readFixture("fixtures/asurascans/latest.html")
+        val html = """
+            <html><body>
+              <div class="grid grid-cols-1 md:grid-cols-2 content-start px-4 md:px-8">
+                <div class="grid grid-cols-12 gap-2 py-4 px-2 border-b border-[#312f40]">
+                  <a href="/comics/eternally-regressing-knight-b6e039fe"><img src="https://cdn.asurascans.com/asura-images/covers/eternally-regressing-knight.b0c5e0-400.webp" /></a>
+                  <div><a href="/comics/eternally-regressing-knight-b6e039fe" class="font-bold text-base line-clamp-1">Eternally Regressing Knight</a></div>
+                </div>
+                <div class="grid grid-cols-12 gap-2 py-4 px-2 border-b border-[#312f40]">
+                  <a href="/comics/solo-max-level-newbie-b6e039fe"><img src="https://cdn.asurascans.com/asura-images/covers/solo-max-level-newbie.abc123-400.webp" /></a>
+                  <div><a href="/comics/solo-max-level-newbie-b6e039fe" class="font-bold text-base line-clamp-1">Solo Max-Level Newbie</a></div>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
         val source = asuraScans(html)
 
         val result = source.getLatest(1)
@@ -298,8 +368,27 @@ class AsuraScansTest {
     }
 
     @Test
-    fun `search parses fixture-backed results`() = runTest {
-        val html = readFixture("fixtures/asurascans/search.html")
+    fun `search parses results`() = runTest {
+        val html = """
+            <html><body>
+              <div id="series-grid">
+                <div class="series-card">
+                  <a href="/comics/solo-max-level-newbie-b6e039fe"><img src="https://cdn.asurascans.com/asura-images/covers/solo-max-level-newbie.abc123-400.webp" /></a>
+                  <div class="p-3">
+                    <a href="/comics/solo-max-level-newbie-b6e039fe"><h3>Solo Max-Level Newbie</h3></a>
+                    <div><span class="capitalize">ongoing</span></div>
+                  </div>
+                </div>
+                <div class="series-card">
+                  <a href="/comics/emperor-of-solo-play-b6e039fe"><img src="https://cdn.asurascans.com/asura-images/covers/emperor-of-solo-play.0d7530-400.webp" /></a>
+                  <div class="p-3">
+                    <a href="/comics/emperor-of-solo-play-b6e039fe"><h3>Emperor of Solo Play</h3></a>
+                    <div><span class="capitalize">ongoing</span></div>
+                  </div>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
         val source = asuraScans(html)
 
         val result = source.search("solo", 1, FilterList())
@@ -315,8 +404,7 @@ class AsuraScansTest {
 
     @Test
     fun `getSeriesDetails enriches with author artist description genres status`() = runTest {
-        val html = readFixture("fixtures/asurascans/series_detail.html")
-        val source = asuraScans(html)
+        val source = asuraScans(seriesDetailHtml)
 
         val input = Series(
             sourceId = source.id,
@@ -340,7 +428,7 @@ class AsuraScansTest {
 
     @Test
     fun `getSeriesDetails prefers extracted detail title`() = runTest {
-        val source = asuraScans(readFixture("fixtures/asurascans/series_detail.html"))
+        val source = asuraScans(seriesDetailHtml)
 
         val result = source.getSeriesDetails(
             Series(source.id, "https://asurascans.com/comics/eternally-regressing-knight-b6e039fe", "Listing title", type = ContentType.MANHWA),
@@ -377,8 +465,7 @@ class AsuraScansTest {
 
     @Test
     fun `getChapterList parses chapter rows from series detail`() = runTest {
-        val html = readFixture("fixtures/asurascans/series_detail.html")
-        val source = asuraScans(html)
+        val source = asuraScans(seriesDetailHtml)
 
         val series = Series(
             sourceId = source.id,
@@ -419,7 +506,15 @@ class AsuraScansTest {
 
     @Test
     fun `getChapterContent returns Pages with images in reading order`() = runTest {
-        val html = readFixture("fixtures/asurascans/chapter.html")
+        val html = """
+            <html><body>
+              <div data-page="0"><img src="https://cdn.asurascans.com/asura-images/chapters/eternally-regressing-knight/1/c4aabc.webp"/></div>
+              <div data-page="1"><img src="https://cdn.asurascans.com/asura-images/chapters/eternally-regressing-knight/1/0327cb.webp"/></div>
+              <div data-page="2"><img src="https://cdn.asurascans.com/asura-images/chapters/eternally-regressing-knight/1/827e65.webp"/></div>
+              <div data-page="3"><img src="https://cdn.asurascans.com/asura-images/chapters/eternally-regressing-knight/1/e576cc.webp"/></div>
+              <div data-page="4"><img src="https://cdn.asurascans.com/asura-images/chapters/eternally-regressing-knight/1/a509c9.webp"/></div>
+            </body></html>
+        """.trimIndent()
         val source = asuraScans(html)
 
         val chapter = com.opus.readerparser.domain.model.Chapter(
