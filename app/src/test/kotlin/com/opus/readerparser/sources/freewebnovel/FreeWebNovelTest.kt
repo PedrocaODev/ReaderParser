@@ -1062,6 +1062,54 @@ class FreeWebNovelTest {
         assertTrue("Expected continuation failure to throw", thrown != null)
     }
 
+    @Test
+    fun `fetchChapterListProgressive throws PartialChapterListException after emitting page 1 when continuation page has empty html`() = runTest {
+        val page1Json = """{"code":200,"html":"<li><span class=\"glyphicon glyphicon-book right-5\"><\/span><a href=\"\/novel\/test-prog-empty\/chapter-1\" title=\"Chapter 1: One\" class=\"con\">Chapter 1: One<\/a><\/li>","page":1,"pageSize":200,"totalPage":2,"totalChapters":2}"""
+        val emptyPage2Json = """{"code":200,"html":"","page":2,"pageSize":200,"totalPage":2,"totalChapters":2}"""
+        val series = Series(
+            sourceId = computeSourceId("FreeWebNovel", "en", ContentType.NOVEL),
+            url = "https://freewebnovel.com/novel/test-prog-empty",
+            title = "Test Prog Empty",
+            type = ContentType.NOVEL,
+        )
+        val source = FreeWebNovel(
+            mockHttpClient { request ->
+                when (request.url.toString()) {
+                    "https://freewebnovel.com/novel/test-prog-empty?ajax=chapters&page=1&pageSize=200" -> respond(
+                        content = page1Json,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf("Content-Type", "application/json; charset=UTF-8"),
+                    )
+                    "https://freewebnovel.com/novel/test-prog-empty?ajax=chapters&page=2&pageSize=200" -> respond(
+                        content = emptyPage2Json,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf("Content-Type", "application/json; charset=UTF-8"),
+                    )
+                    else -> error("Unexpected request: ${request.url}")
+                }
+            }
+        )
+
+        val emissions = mutableListOf<List<Chapter>>()
+        var thrown: Throwable? = null
+        try {
+            source.fetchChapterListProgressive(series).collect { emissions.add(it) }
+        } catch (t: Throwable) {
+            thrown = t
+        }
+
+        assertEquals(1, emissions.size)
+        assertEquals(listOf("Chapter 1: One"), emissions[0].map { it.name })
+        assertNotNull("Expected empty continuation page to throw PartialChapterListException", thrown)
+        assertEquals("PartialChapterListException", thrown!!::class.simpleName)
+        assertTrue(thrown is IllegalStateException)
+        assertTrue(thrown.message?.contains("blank HTML") == true)
+
+        // getChapterList catches PartialChapterListException and preserves page 1 in partialChapters
+        val partialChapters = source.getChapterList(series)
+        assertEquals(listOf("Chapter 1: One"), partialChapters.map { it.name })
+    }
+
     // =========================================================================
     // getChapterContent — novel text
     // =========================================================================

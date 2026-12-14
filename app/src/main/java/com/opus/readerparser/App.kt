@@ -90,12 +90,8 @@ class App : Application(), Configuration.Provider, SingletonImageLoader.Factory 
     }
 
     private fun scheduleLibraryUpdate() {
-        appScope.launch(Dispatchers.IO) {
-            try {
-                LibraryUpdateWorker.schedule(workManagerHelper)
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to schedule library update worker", e)
-            }
+        LibraryUpdateWorker.scheduleOnScope(appScope, workManagerHelper) { e ->
+            Log.w(TAG, "Failed to schedule library update worker", e)
         }
     }
 
