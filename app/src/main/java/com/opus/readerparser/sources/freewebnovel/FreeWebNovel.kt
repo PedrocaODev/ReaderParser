@@ -353,13 +353,15 @@ class FreeWebNovel(
                 }
                 val payload = fetchChapterListAjaxWithRetry(series.url, page)
                 if (payload == null || payload.html.isBlank()) {
-                    logWarning("Continuation page $page of $totalPage failed or had blank HTML for ${series.url}; returning partial chapters gathered so far")
-                    break
+                    val message = "Continuation page $page of $totalPage failed or had blank HTML for ${series.url}"
+                    logWarning("$message; aborting progressive chapter refresh")
+                    throw PartialChapterListException(chaptersByUrl.values.toList(), message)
                 }
                 val pageChapters = parseChaptersFragment(payload.html, series)
                 if (pageChapters.isEmpty()) {
-                    logWarning("Continuation page $page of $totalPage contained no chapters for ${series.url}; returning partial chapters gathered so far")
-                    break
+                    val message = "Continuation page $page of $totalPage contained no chapters for ${series.url}"
+                    logWarning("$message; aborting progressive chapter refresh")
+                    throw PartialChapterListException(chaptersByUrl.values.toList(), message)
                 }
                 var addedOnPage = 0
                 for (chapter in pageChapters) {
@@ -368,16 +370,25 @@ class FreeWebNovel(
                     }
                 }
                 if (addedOnPage == 0) {
-                    logWarning("Continuation page $page of $totalPage contained no new chapters for ${series.url}; returning partial chapters gathered so far")
-                    break
+                    val message = "Continuation page $page of $totalPage contained no new chapters for ${series.url}"
+                    logWarning("$message; aborting progressive chapter refresh")
+                    throw PartialChapterListException(chaptersByUrl.values.toList(), message)
                 }
                 emit(chaptersByUrl.values.toList())
             }
         }
     }
 
-    override suspend fun getChapterList(series: Series): List<Chapter> =
+    override suspend fun getChapterList(series: Series): List<Chapter> = try {
         fetchChapterListProgressive(series).last()
+    } catch (e: PartialChapterListException) {
+        e.partialChapters
+    }
+
+    private class PartialChapterListException(
+        val partialChapters: List<Chapter>,
+        message: String,
+    ) : IllegalStateException(message)
 
     private fun parseChaptersFragment(html: String, series: Series): List<Chapter> {
         val ajaxDoc = Jsoup.parse(html, series.url)

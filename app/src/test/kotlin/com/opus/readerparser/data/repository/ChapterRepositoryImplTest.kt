@@ -17,6 +17,7 @@ import com.opus.readerparser.fakes.FakeSource
 import com.opus.readerparser.testutil.TestFixtures
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -820,9 +821,9 @@ class ChapterRepositoryImplTest {
 
         assertEquals(2, fakeDao.upsertSnapshots.size)
 
-        // Snapshot 1: [ch1, ch2] with ch1 user state preserved
+        // Snapshot 1: [ch1, ch2] upserted without deleting existing ch3
         val snap1 = fakeDao.upsertSnapshots[0]
-        assertEquals(2, snap1.size)
+        assertEquals(3, snap1.size)
         val snap1Ch1 = snap1.find { it.url == ch1.url }
         assertNotNull(snap1Ch1)
         assertEquals(true, snap1Ch1!!.read)
@@ -833,6 +834,10 @@ class ChapterRepositoryImplTest {
         assertEquals(false, snap1Ch2!!.read)
         assertEquals(0f, snap1Ch2.progress, 0.001f)
         assertEquals(false, snap1Ch2.downloaded)
+        val snap1Ch3 = snap1.find { it.url == ch3.url }
+        assertNotNull(snap1Ch3)
+        assertEquals(true, snap1Ch3!!.read)
+        assertEquals(0.9f, snap1Ch3.progress, 0.001f)
 
         // Snapshot 2: [ch1, ch2, ch3, ch4] with both ch1 and ch3 user state preserved
         val snap2 = fakeDao.upsertSnapshots[1]
@@ -860,5 +865,137 @@ class ChapterRepositoryImplTest {
         assertEquals(true, finalCh3!!.read)
         assertEquals(0.9f, finalCh3.progress, 0.001f)
         assertEquals(false, finalCh3.downloaded)
+    }
+
+    @Test
+    fun `refreshChapters reconciles stale deletions only after complete progressive emission`() = runTest {
+        val ch1 = testChapter.copy(url = "https://test.invalid/chapter/1", number = 1f)
+        val ch2 = testChapter.copy(url = "https://test.invalid/chapter/2", number = 2f)
+        val ch3 = testChapter.copy(url = "https://test.invalid/chapter/3", number = 3f)
+        val stale = testChapter.copy(url = "https://test.invalid/chapter/stale", number = 99f)
+
+        fakeDao.upsertAll(
+            listOf(
+                ch1.toEntity().copy(read = true),
+                ch3.toEntity().copy(read = true, progress = 0.8f),
+                stale.toEntity().copy(read = true),
+            )
+        )
+        fakeDao.upsertSnapshots.clear()
+
+        fakeSource.progressiveChapterEmissions = listOf(
+            listOf(ch1, ch2),
+            listOf(ch1, ch2, ch3),
+        )
+
+        repository.refreshChapters(testSeries)
+
+        // During page 1 emission, neither ch3 nor stale should be deleted yet
+        val afterPage1Urls = fakeDao.upsertSnapshots[0].map { it.url }.toSet()
+        assertEquals(setOf(ch1.url, ch2.url, ch3.url, stale.url), afterPage1Urls)
+
+        // After complete emission, stale is deleted while ch1..ch3 remain with user state
+        val finalChapters = fakeDao.getChaptersForSeries(testSeries.sourceId, testSeries.url)
+        assertEquals(listOf(ch1.url, ch2.url, ch3.url), finalChapters.map { it.url })
+        assertEquals(true, finalChapters.first { it.url == ch3.url }.read)
+        assertEquals(0.8f, finalChapters.first { it.url == ch3.url }.progress, 0.001f)
+    }
+
+    @Test
+    fun `refreshChapters preserves chapters beyond page 1 and does not cache when continuation fails`() = runTest {
+        val ch1 = testChapter.copy(url = "https://test.invalid/chapter/1", number = 1f)
+        val ch2 = testChapter.copy(url = "https://test.invalid/chapter/2", number = 2f)
+        val ch3 = testChapter.copy(url = "https://test.invalid/chapter/3", number = 3f)
+
+        fakeDao.upsertAll(
+            listOf(
+                ch1.toEntity().copy(read = true),
+                ch3.toEntity().copy(read = true, progress = 0.7f, downloaded = true),
+            )
+        )
+
+        var fetchAttempts = 0
+        val failingContinuationSource = object : FakeSource(name = "TestSource", lang = "en", type = ContentType.NOVEL) {
+            override fun fetchChapterListProgressive(series: Series) = kotlinx.coroutines.flow.flow {
+                fetchAttempts++
+                emit(listOf(ch1, ch2))
+                if (fetchAttempts == 1) {
+                    throw IllegalStateException("Continuation page 2 failed")
+                }
+                emit(listOf(ch1, ch2, ch3))
+            }
+        }
+        val repo = chapterRepository(
+            registry = SourceRegistry(mapOf(failingContinuationSource.id to failingContinuationSource)),
+        )
+
+        var failure: Throwable? = null
+        try {
+            repo.refreshChapters(testSeries)
+        } catch (t: IllegalStateException) {
+            failure = t
+        }
+        assertNotNull(failure)
+
+        // ch3 beyond page 1 must still exist with its user state intact
+        val storedAfterFailure = fakeDao.getChaptersForSeries(testSeries.sourceId, testSeries.url)
+        assertEquals(listOf(ch1.url, ch2.url, ch3.url), storedAfterFailure.map { it.url })
+        val storedCh3 = storedAfterFailure.first { it.url == ch3.url }
+        assertEquals(true, storedCh3.read)
+        assertEquals(0.7f, storedCh3.progress, 0.001f)
+        assertEquals(true, storedCh3.downloaded)
+
+        // Truncated list must not be cached: second call must hit the source again
+        repo.refreshChapters(testSeries)
+        assertEquals(2, fetchAttempts)
+    }
+
+    @Test
+    fun `refreshChapters preserves chapters beyond page 1 and does not cache on early cancellation`() = runTest {
+        val ch1 = testChapter.copy(url = "https://test.invalid/chapter/1", number = 1f)
+        val ch2 = testChapter.copy(url = "https://test.invalid/chapter/2", number = 2f)
+        val ch3 = testChapter.copy(url = "https://test.invalid/chapter/3", number = 3f)
+
+        fakeDao.upsertAll(
+            listOf(
+                ch1.toEntity().copy(read = true),
+                ch3.toEntity().copy(read = true, progress = 0.6f),
+            )
+        )
+
+        val page1Persisted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val page2Gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var fetchAttempts = 0
+        val gatedSource = object : FakeSource(name = "TestSource", lang = "en", type = ContentType.NOVEL) {
+            override fun fetchChapterListProgressive(series: Series) = kotlinx.coroutines.flow.flow {
+                fetchAttempts++
+                emit(listOf(ch1, ch2))
+                if (fetchAttempts == 1) {
+                    page1Persisted.complete(Unit)
+                    page2Gate.await()
+                }
+                emit(listOf(ch1, ch2, ch3))
+            }
+        }
+        val repo = chapterRepository(
+            registry = SourceRegistry(mapOf(gatedSource.id to gatedSource)),
+        )
+
+        val job = launch {
+            repo.refreshChapters(testSeries)
+        }
+        page1Persisted.await()
+        kotlinx.coroutines.yield()
+        job.cancel()
+        job.join()
+
+        val storedAfterCancel = fakeDao.getChaptersForSeries(testSeries.sourceId, testSeries.url)
+        assertEquals(listOf(ch1.url, ch2.url, ch3.url), storedAfterCancel.map { it.url })
+        assertEquals(true, storedAfterCancel.first { it.url == ch3.url }.read)
+        assertEquals(0.6f, storedAfterCancel.first { it.url == ch3.url }.progress, 0.001f)
+
+        // Truncated list must not be cached: subsequent refresh must hit source again
+        repo.refreshChapters(testSeries)
+        assertEquals(2, fetchAttempts)
     }
 }

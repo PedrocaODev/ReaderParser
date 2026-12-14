@@ -25,6 +25,33 @@ interface ChapterDao {
     suspend fun deleteChapters(chapters: List<ChapterEntity>)
 
     @Transaction
+    suspend fun upsertChaptersForSeries(
+        sourceId: Long,
+        seriesUrl: String,
+        remoteChapters: List<ChapterEntity>,
+    ) {
+        if (remoteChapters.isEmpty()) return
+
+        val existing = getChaptersForSeries(sourceId, seriesUrl)
+        val merged = mergeChaptersWithExistingState(existing, remoteChapters)
+        upsertAll(merged)
+    }
+
+    @Transaction
+    suspend fun deleteStaleChaptersForSeries(
+        sourceId: Long,
+        seriesUrl: String,
+        activeUrls: Set<String>,
+    ) {
+        if (activeUrls.isEmpty()) return
+
+        val toDelete = getChaptersForSeries(sourceId, seriesUrl).filter { it.url !in activeUrls }
+        if (toDelete.isNotEmpty()) {
+            deleteChapters(toDelete)
+        }
+    }
+
+    @Transaction
     suspend fun replaceChaptersForSeries(
         sourceId: Long,
         seriesUrl: String,
@@ -33,6 +60,21 @@ interface ChapterDao {
         if (remoteChapters.isEmpty()) return
 
         val existing = getChaptersForSeries(sourceId, seriesUrl)
+        val remoteUrls = remoteChapters.map { it.url }.toSet()
+        val merged = mergeChaptersWithExistingState(existing, remoteChapters)
+
+        val toDelete = existing.filter { it.url !in remoteUrls }
+        if (toDelete.isNotEmpty()) {
+            deleteChapters(toDelete)
+        }
+
+        upsertAll(merged)
+    }
+
+    private fun mergeChaptersWithExistingState(
+        existing: List<ChapterEntity>,
+        remoteChapters: List<ChapterEntity>,
+    ): List<ChapterEntity> {
         val existingByUrl = existing.associateBy { it.url }
         val remoteUrls = remoteChapters.map { it.url }.toSet()
 
@@ -48,7 +90,7 @@ interface ChapterDao {
             .groupingBy { it.number }
             .eachCount()
 
-        val merged = remoteChapters.map { entity ->
+        return remoteChapters.map { entity ->
             val prev = existingByUrl[entity.url]
                 ?: if (entity.number >= 0f && unmatchedIncomingNumberCounts[entity.number] == 1) {
                     unmatchedExistingByNumber[entity.number]
@@ -65,13 +107,6 @@ interface ChapterDao {
                 entity
             }
         }
-
-        val toDelete = existing.filter { it.url !in remoteUrls }
-        if (toDelete.isNotEmpty()) {
-            deleteChapters(toDelete)
-        }
-
-        upsertAll(merged)
     }
 
     @Query("UPDATE chapters SET read = :read, progress = CASE WHEN :read THEN progress ELSE 0.0 END WHERE sourceId = :sourceId AND url = :url")
