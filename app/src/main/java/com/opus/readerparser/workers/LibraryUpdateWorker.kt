@@ -18,7 +18,12 @@ import com.opus.readerparser.domain.ChapterRepository
 import com.opus.readerparser.domain.SeriesRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 /**
@@ -35,16 +40,11 @@ class LibraryUpdateWorker @AssistedInject constructor(
     private val chapterRepository: ChapterRepository,
 ) : CoroutineWorker(ctx, params) {
 
-    override suspend fun doWork(): Result = try {
-        val library = seriesRepository.observeLibrary().first()
-        library.forEach { series ->
-            chapterRepository.refreshChapters(series)
-        }
-        Result.success()
-    } catch (e: Exception) {
-        // runAttemptCount is 0-based; retry on first two failures, fail on the third.
-        if (runAttemptCount < 2) Result.retry() else Result.failure()
-    }
+    override suspend fun doWork(): Result = refreshLibrary(
+        seriesRepository = seriesRepository,
+        chapterRepository = chapterRepository,
+        runAttemptCount = runAttemptCount,
+    )
 
     companion object {
         const val TAG = "library-update"
@@ -81,6 +81,43 @@ class LibraryUpdateWorker @AssistedInject constructor(
                 .addTag(TAG)
                 .build()
 
+        /**
+         * Refreshes chapters for every series in the library, isolating per-series failures so a
+         * single failing series does not abort refreshing the remaining series.
+         */
+        internal suspend fun refreshLibrary(
+            seriesRepository: SeriesRepository,
+            chapterRepository: ChapterRepository,
+            runAttemptCount: Int,
+        ): Result {
+            val library = try {
+                seriesRepository.observeLibrary().first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // runAttemptCount is 0-based; retry on first two failures, fail on the third.
+                return if (runAttemptCount < 2) Result.retry() else Result.failure()
+            }
+
+            var hasFailure = false
+            library.forEach { series ->
+                try {
+                    chapterRepository.refreshChapters(series)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    hasFailure = true
+                }
+            }
+
+            return if (hasFailure) {
+                // runAttemptCount is 0-based; retry on first two failures, fail on the third.
+                if (runAttemptCount < 2) Result.retry() else Result.failure()
+            } else {
+                Result.success()
+            }
+        }
+
         /** Schedules both an immediate startup check and periodic 6-hour updates. */
         fun schedule(
             workManagerHelper: WorkManagerHelper,
@@ -97,6 +134,24 @@ class LibraryUpdateWorker @AssistedInject constructor(
                 periodicPolicy,
                 buildPeriodicRequest(),
             )
+        }
+
+        /** Launches [schedule] on [scope] using [dispatcher], forwarding non-cancellation errors to [onError]. */
+        internal fun scheduleOnScope(
+            scope: CoroutineScope,
+            workManagerHelper: WorkManagerHelper,
+            dispatcher: CoroutineDispatcher = Dispatchers.IO,
+            onError: (Exception) -> Unit = {},
+        ) {
+            scope.launch(dispatcher) {
+                try {
+                    schedule(workManagerHelper)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    onError(e)
+                }
+            }
         }
     }
 }
