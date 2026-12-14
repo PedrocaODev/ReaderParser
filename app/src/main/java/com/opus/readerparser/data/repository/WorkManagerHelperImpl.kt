@@ -1,8 +1,10 @@
 package com.opus.readerparser.data.repository
 
 import android.content.Context
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
+import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -20,6 +22,15 @@ class WorkManagerHelperImpl @Inject constructor(
     ) {
         WorkManager.getInstance(context)
             .enqueueUniqueWork(workName, policy, request)
+    }
+
+    override fun enqueueUniquePeriodicWork(
+        workName: String,
+        policy: ExistingPeriodicWorkPolicy,
+        request: PeriodicWorkRequest,
+    ) {
+        WorkManager.getInstance(context)
+            .enqueueUniquePeriodicWork(workName, policy, request)
     }
 
     override fun enqueueChain(

@@ -5,10 +5,15 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequest
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkerParameters
+import com.opus.readerparser.data.repository.WorkManagerHelper
 import com.opus.readerparser.domain.ChapterRepository
 import com.opus.readerparser.domain.SeriesRepository
 import dagger.assisted.Assisted
@@ -42,18 +47,56 @@ class LibraryUpdateWorker @AssistedInject constructor(
     }
 
     companion object {
-        private const val REPEAT_INTERVAL_HOURS = 6L
+        const val TAG = "library-update"
+        const val STARTUP_WORK_NAME = "library-update-startup"
+        const val PERIODIC_WORK_NAME = "library-update-periodic"
+        const val REPEAT_INTERVAL_HOURS = 6L
+        const val BACKOFF_DELAY_SECONDS = 30L
 
-        private val CONSTRAINTS = Constraints.Builder()
+        val CONSTRAINTS: Constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
+
+        /** Builds a [OneTimeWorkRequest] that runs immediately on any network. */
+        fun buildImmediateRequest(): OneTimeWorkRequest =
+            OneTimeWorkRequestBuilder<LibraryUpdateWorker>()
+                .setConstraints(CONSTRAINTS)
+                .setBackoffCriteria(
+                    BackoffPolicy.EXPONENTIAL,
+                    BACKOFF_DELAY_SECONDS,
+                    TimeUnit.SECONDS,
+                )
+                .addTag(TAG)
+                .build()
 
         /** Builds a [PeriodicWorkRequest] that fires every 6 hours on any network. */
         fun buildPeriodicRequest(): PeriodicWorkRequest =
             PeriodicWorkRequestBuilder<LibraryUpdateWorker>(REPEAT_INTERVAL_HOURS, TimeUnit.HOURS)
                 .setConstraints(CONSTRAINTS)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                .addTag("library-update")
+                .setBackoffCriteria(
+                    BackoffPolicy.EXPONENTIAL,
+                    BACKOFF_DELAY_SECONDS,
+                    TimeUnit.SECONDS,
+                )
+                .addTag(TAG)
                 .build()
+
+        /** Schedules both an immediate startup check and periodic 6-hour updates. */
+        fun schedule(
+            workManagerHelper: WorkManagerHelper,
+            startupPolicy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+            periodicPolicy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.KEEP,
+        ) {
+            workManagerHelper.enqueueUniqueWork(
+                STARTUP_WORK_NAME,
+                startupPolicy,
+                buildImmediateRequest(),
+            )
+            workManagerHelper.enqueueUniquePeriodicWork(
+                PERIODIC_WORK_NAME,
+                periodicPolicy,
+                buildPeriodicRequest(),
+            )
+        }
     }
 }

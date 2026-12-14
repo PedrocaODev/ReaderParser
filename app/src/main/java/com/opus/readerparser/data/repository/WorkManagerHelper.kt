@@ -1,7 +1,9 @@
 package com.opus.readerparser.data.repository
 
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
+import androidx.work.PeriodicWorkRequest
 
 /**
  * Abstraction over [androidx.work.WorkManager] for testability.
@@ -14,6 +16,12 @@ interface WorkManagerHelper {
         workName: String,
         policy: ExistingWorkPolicy,
         request: OneTimeWorkRequest,
+    )
+
+    fun enqueueUniquePeriodicWork(
+        workName: String,
+        policy: ExistingPeriodicWorkPolicy,
+        request: PeriodicWorkRequest,
     )
 
     /**
