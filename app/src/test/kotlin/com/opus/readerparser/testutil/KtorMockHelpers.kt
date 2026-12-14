@@ -17,13 +17,6 @@ fun mockHttpClient(
     }
 }
 
-fun readFixture(path: String): String {
-    val classLoader = Thread.currentThread().contextClassLoader
-    return requireNotNull(
-        classLoader.getResource(path),
-    ) { "Fixture not found: $path" }.readText()
-}
-
 suspend fun MockRequestHandleScope.respondHtml(
     html: String,
     status: HttpStatusCode = HttpStatusCode.OK,

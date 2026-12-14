@@ -4,7 +4,6 @@ import com.opus.readerparser.data.source.CatalogHarvester
 import com.opus.readerparser.domain.model.ContentType
 import com.opus.readerparser.domain.model.SeriesStatus
 import com.opus.readerparser.testutil.mockHttpClient
-import com.opus.readerparser.testutil.readFixture
 import com.opus.readerparser.testutil.respondHtml
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
@@ -13,6 +12,73 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FreeWebNovelCatalogHarvesterTest {
+
+    private val page1Html = """
+        <!DOCTYPE html>
+        <html lang="en-US">
+        <body>
+            <div class="col-content">
+                <div class="ul-list1 ul-list1-2 ss-custom">
+                    <div class="li-row"><div class="li"><div class="con">
+                        <div class="pic"><a href="/novel/invincible"><img src="https://freewebnovel.com/files/article/image/1/123/123s.jpg" alt="Invincible"></a></div>
+                        <div class="txt">
+                            <h3 class="tit"><a href="/novel/invincible">Invincible</a></h3>
+                            <div class="desc"><div class="item"><div class="right"><a href="/novel/invincible/chapter-1" class="chapter"><span class="s2">Full</span> <span class="s1">100 Chapters</span></a></div></div></div>
+                        </div>
+                    </div></div></div>
+                    <div class="li-row"><div class="li"><div class="con">
+                        <div class="pic"><a href="/novel/renegade-immortal"><img src="https://freewebnovel.com/files/article/image/1/456/456s.jpg" alt="Renegade Immortal"></a></div>
+                        <div class="txt">
+                            <h3 class="tit"><a href="/novel/renegade-immortal">Renegade Immortal</a></h3>
+                            <div class="desc"><div class="item"><div class="right"><a href="/novel/renegade-immortal/chapter-1" class="chapter"><span class="s1">200 Chapters</span></a></div></div></div>
+                        </div>
+                    </div></div></div>
+                </div>
+                <div class="pages"><ul><li><a href="/sort/latest-novel/1">1</a><a href="/sort/latest-novel/2">&gt;&gt;</a></li></ul></div>
+            </div>
+        </body>
+        </html>
+    """.trimIndent()
+
+    private val page2Html = """
+        <!DOCTYPE html>
+        <html lang="en-US">
+        <body>
+            <div class="col-content">
+                <div class="ul-list1 ul-list1-2 ss-custom">
+                    <div class="li-row"><div class="li"><div class="con">
+                        <div class="pic"><a href="/novel/a-regressors-tale-of-cultivation"><img src="https://freewebnovel.com/files/article/image/2/789/789s.jpg" alt="A Regressor's Tale of Cultivation"></a></div>
+                        <div class="txt">
+                            <h3 class="tit"><a href="/novel/a-regressors-tale-of-cultivation">A Regressor's Tale of Cultivation</a></h3>
+                            <div class="desc"><div class="item"><div class="right"><a href="/novel/a-regressors-tale-of-cultivation/chapter-1" class="chapter"><span class="s1">50 Chapters</span></a></div></div></div>
+                        </div>
+                    </div></div></div>
+                </div>
+                <div class="pages"><ul><li><a href="/sort/latest-novel/1">1</a><a href="/sort/latest-novel/2">2</a><a href="/sort/latest-novel/3">&gt;&gt;</a></li></ul></div>
+            </div>
+        </body>
+        </html>
+    """.trimIndent()
+
+    private val terminalHtml = """
+        <!DOCTYPE html>
+        <html lang="en-US">
+        <body>
+            <div class="col-content">
+                <div class="ul-list1 ul-list1-2 ss-custom">
+                    <div class="li-row"><div class="li"><div class="con">
+                        <div class="pic"><a href="/novel/lord-of-the-mysteries"><img src="https://freewebnovel.com/files/article/image/3/999/999s.jpg" alt="Lord of the Mysteries"></a></div>
+                        <div class="txt">
+                            <h3 class="tit"><a href="/novel/lord-of-the-mysteries">Lord of the Mysteries</a></h3>
+                            <div class="desc"><div class="item"><div class="right"><a href="/novel/lord-of-the-mysteries/chapter-1" class="chapter"><span class="s2">Full</span> <span class="s1">1432 Chapters</span></a></div></div></div>
+                        </div>
+                    </div></div></div>
+                </div>
+                <div class="pages"><ul><li><a href="/sort/latest-novel/1">1</a><a href="/sort/latest-novel/2">2</a><strong>3</strong><a href="javascript:void(0);">&gt;&gt;</a></li></ul></div>
+            </div>
+        </body>
+        </html>
+    """.trimIndent()
 
     @Test
     fun `FreeWebNovel implements CatalogHarvester interface`() {
@@ -23,10 +89,6 @@ class FreeWebNovelCatalogHarvesterTest {
 
     @Test
     fun `harvestCatalog requests sequential pages from page 1 to terminal page`() = runTest {
-        val page1Html = readFixture("fixtures/freewebnovel/latest-novel-page1.html")
-        val page2Html = readFixture("fixtures/freewebnovel/latest-novel-page2.html")
-        val terminalHtml = readFixture("fixtures/freewebnovel/latest-novel-terminal.html")
-
         val requestedUrls = mutableListOf<String>()
         val client = mockHttpClient { request ->
             val url = request.url.toString()
@@ -55,10 +117,6 @@ class FreeWebNovelCatalogHarvesterTest {
 
     @Test
     fun `emitted batches contain extracted Series stubs with correct metadata`() = runTest {
-        val page1Html = readFixture("fixtures/freewebnovel/latest-novel-page1.html")
-        val page2Html = readFixture("fixtures/freewebnovel/latest-novel-page2.html")
-        val terminalHtml = readFixture("fixtures/freewebnovel/latest-novel-terminal.html")
-
         val client = mockHttpClient { request ->
             val url = request.url.toString()
             when {
@@ -122,7 +180,6 @@ class FreeWebNovelCatalogHarvesterTest {
 
     @Test
     fun `harvestCatalog terminates when terminal page pagination is encountered`() = runTest {
-        val terminalHtml = readFixture("fixtures/freewebnovel/latest-novel-terminal.html")
         val requestedUrls = mutableListOf<String>()
         val client = mockHttpClient { request ->
             requestedUrls.add(request.url.toString())
