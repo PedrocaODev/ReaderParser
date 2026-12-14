@@ -11,7 +11,9 @@ import com.opus.readerparser.core.di.ImageOkHttpClient
 import com.opus.readerparser.core.di.NetworkModule
 import com.opus.readerparser.data.local.search.SamsungSearchClient
 import com.opus.readerparser.data.local.search.SearchIndexSyncer
+import com.opus.readerparser.data.repository.WorkManagerHelper
 import com.opus.readerparser.workers.CatalogSyncWorker
+import com.opus.readerparser.workers.LibraryUpdateWorker
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +38,9 @@ class App : Application(), Configuration.Provider, SingletonImageLoader.Factory 
     @ImageOkHttpClient
     lateinit var imageOkHttpClient: OkHttpClient
 
+    @Inject
+    lateinit var workManagerHelper: WorkManagerHelper
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override val workManagerConfiguration: Configuration
@@ -53,6 +58,7 @@ class App : Application(), Configuration.Provider, SingletonImageLoader.Factory 
         super.onCreate()
         initSamsungSearch()
         scheduleCatalogSync()
+        scheduleLibraryUpdate()
     }
 
     private fun initSamsungSearch() {
@@ -79,6 +85,16 @@ class App : Application(), Configuration.Provider, SingletonImageLoader.Factory 
                 CatalogSyncWorker.schedule(this@App)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to schedule catalog sync worker", e)
+            }
+        }
+    }
+
+    private fun scheduleLibraryUpdate() {
+        appScope.launch(Dispatchers.IO) {
+            try {
+                LibraryUpdateWorker.schedule(workManagerHelper)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to schedule library update worker", e)
             }
         }
     }

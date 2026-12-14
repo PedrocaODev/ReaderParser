@@ -1,7 +1,9 @@
 package com.opus.readerparser.fakes
 
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
+import androidx.work.PeriodicWorkRequest
 import com.opus.readerparser.data.repository.WorkManagerHelper
 
 /**
@@ -24,8 +26,15 @@ class FakeWorkManagerHelper : WorkManagerHelper {
         val requests: List<OneTimeWorkRequest>,
     )
 
+    data class EnqueuePeriodicCall(
+        val workName: String,
+        val policy: ExistingPeriodicWorkPolicy,
+        val request: PeriodicWorkRequest,
+    )
+
     val enqueueCalls: MutableList<EnqueueCall> = mutableListOf()
     val enqueueChainCalls: MutableList<EnqueueChainCall> = mutableListOf()
+    val enqueuePeriodicCalls: MutableList<EnqueuePeriodicCall> = mutableListOf()
     val cancelCalls: MutableList<String> = mutableListOf()
 
     override fun enqueueUniqueWork(
@@ -42,6 +51,14 @@ class FakeWorkManagerHelper : WorkManagerHelper {
         requests: List<OneTimeWorkRequest>,
     ) {
         enqueueChainCalls.add(EnqueueChainCall(workName, policy, requests))
+    }
+
+    override fun enqueueUniquePeriodicWork(
+        workName: String,
+        policy: ExistingPeriodicWorkPolicy,
+        request: PeriodicWorkRequest,
+    ) {
+        enqueuePeriodicCalls.add(EnqueuePeriodicCall(workName, policy, request))
     }
 
     override fun cancelAllWorkByTag(tag: String) {
