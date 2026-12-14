@@ -1023,6 +1023,45 @@ class FreeWebNovelTest {
         assertEquals(0, inFlight.get())
     }
 
+    @Test
+    fun `fetchChapterListProgressive throws after emitting page 1 when continuation page fails`() = runTest {
+        val page1Json = """{"code":200,"html":"<li><span class=\"glyphicon glyphicon-book right-5\"><\/span><a href=\"\/novel\/test-prog-fail\/chapter-1\" title=\"Chapter 1: One\" class=\"con\">Chapter 1: One<\/a><\/li>","page":1,"pageSize":200,"totalPage":2,"totalChapters":2}"""
+        val series = Series(
+            sourceId = computeSourceId("FreeWebNovel", "en", ContentType.NOVEL),
+            url = "https://freewebnovel.com/novel/test-prog-fail",
+            title = "Test Prog Fail",
+            type = ContentType.NOVEL,
+        )
+        val source = FreeWebNovel(
+            mockHttpClient { request ->
+                when (request.url.toString()) {
+                    "https://freewebnovel.com/novel/test-prog-fail?ajax=chapters&page=1&pageSize=200" -> respond(
+                        content = page1Json,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf("Content-Type", "application/json; charset=UTF-8"),
+                    )
+                    "https://freewebnovel.com/novel/test-prog-fail?ajax=chapters&page=2&pageSize=200" -> respond(
+                        content = "Server Error",
+                        status = HttpStatusCode.InternalServerError,
+                    )
+                    else -> error("Unexpected request: ${request.url}")
+                }
+            }
+        )
+
+        val emissions = mutableListOf<List<Chapter>>()
+        var thrown: Throwable? = null
+        try {
+            source.fetchChapterListProgressive(series).collect { emissions.add(it) }
+        } catch (t: Throwable) {
+            thrown = t
+        }
+
+        assertEquals(1, emissions.size)
+        assertEquals(listOf("Chapter 1: One"), emissions[0].map { it.name })
+        assertTrue("Expected continuation failure to throw", thrown != null)
+    }
+
     // =========================================================================
     // getChapterContent — novel text
     // =========================================================================

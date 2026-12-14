@@ -3,7 +3,6 @@ package com.opus.readerparser.data.repository
 import android.util.Log
 import com.opus.readerparser.core.util.SourceMetadataCache
 import com.opus.readerparser.data.local.database.dao.ChapterDao
-import com.opus.readerparser.data.local.database.entities.ChapterEntity
 import com.opus.readerparser.data.local.database.mappers.toChapterWithState
 import com.opus.readerparser.data.local.database.mappers.toDomain
 import com.opus.readerparser.data.local.database.mappers.toEntity
@@ -38,18 +37,25 @@ class ChapterRepositoryImpl @Inject constructor(
         chapterListCache.get(cacheKey)?.let { return }
 
         val source = sourceRegistry[series.sourceId]
-        val initialExisting = chapterDao.getChaptersForSeries(series.sourceId, series.url)
         var latestChapters = emptyList<Chapter>()
 
         source.fetchChapterListProgressive(series).collect { remoteChapters ->
-            val remoteEntities = mapToEntitiesPreservingState(remoteChapters, initialExisting)
-            chapterDao.replaceChaptersForSeries(series.sourceId, series.url, remoteEntities)
             if (remoteChapters.isNotEmpty()) {
+                chapterDao.upsertChaptersForSeries(
+                    series.sourceId,
+                    series.url,
+                    remoteChapters.map { it.toEntity() },
+                )
                 latestChapters = remoteChapters
             }
         }
 
         if (latestChapters.isNotEmpty()) {
+            chapterDao.deleteStaleChaptersForSeries(
+                series.sourceId,
+                series.url,
+                latestChapters.map { it.url }.toSet(),
+            )
             chapterListCache.put(cacheKey, latestChapters.toList())
         }
     }
@@ -105,42 +111,3 @@ private fun defaultChapterListCache(): SourceMetadataCache<List<Chapter>> = Sour
     maxEntries = 20,
     ttlMs = java.util.concurrent.TimeUnit.MINUTES.toMillis(2),
 )
-
-private fun mapToEntitiesPreservingState(
-    remoteChapters: List<Chapter>,
-    initialExisting: List<ChapterEntity>,
-): List<ChapterEntity> {
-    val existingByUrl = initialExisting.associateBy { it.url }
-    val remoteUrls = remoteChapters.map { it.url }.toSet()
-
-    val unmatchedExistingByNumber = initialExisting
-        .filter { it.url !in remoteUrls && it.number >= 0f }
-        .groupBy { it.number }
-        .mapValues { (_, list) -> list.singleOrNull() }
-        .filterValues { it != null }
-        .mapValues { it.value!! }
-
-    val unmatchedIncomingNumberCounts = remoteChapters
-        .filter { it.url !in existingByUrl && it.number >= 0f }
-        .groupingBy { it.number }
-        .eachCount()
-
-    return remoteChapters.map { chapter ->
-        val entity = chapter.toEntity()
-        val prev = existingByUrl[entity.url]
-            ?: if (entity.number >= 0f && unmatchedIncomingNumberCounts[entity.number] == 1) {
-                unmatchedExistingByNumber[entity.number]
-            } else {
-                null
-            }
-        if (prev != null) {
-            entity.copy(
-                read = prev.read,
-                progress = prev.progress,
-                downloaded = prev.downloaded,
-            )
-        } else {
-            entity
-        }
-    }
-}
